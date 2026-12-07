@@ -203,33 +203,14 @@ check("StepCancel", function()
     eq(poll(id), { done = true, stale = true }, "the poll after a cancel and a late answer")
 end)
 
--- StartSweeps: Go never polls the first request.
+-- The sweep in RunStart: Go never polls the first request.
 check("StepStartSweeps", function()
     L.buffer()
     server()
     local lost = start()
     edit()
     start()
-    eq(L.pending(lsp)[lost], nil, "a request Go does not know, after an edit and a start")
+    eq(L.pending(lsp)[lost], nil, "a request Go does not poll, after an edit and a start")
 end)
-
--- The Lua half of F1: Go never polls the first request, and its text stays.
-do
-    L.buffer()
-    local s = server()
-    local lost = start()
-    start()
-    L.buffer()
-    server()
-    start()
-    edit()
-    start()
-    fence(s)
-    local present = L.pending(lsp)[lost] ~= nil and #s.cancels == 0
-    print("\nFINDING F1 lua: " .. (present and "present" or "absent"))
-    for _, client in ipairs(vim.lsp.get_clients()) do
-        client:stop(true)
-    end
-end
 
 print "\nEND"

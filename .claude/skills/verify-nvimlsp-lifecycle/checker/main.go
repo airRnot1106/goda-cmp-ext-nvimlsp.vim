@@ -175,7 +175,7 @@ func conformance() {
 	env = append(env, "CONFORM="+filepath.Join(skill, "conform"), "SOURCE="+filepath.Join(root, source))
 	nvim(env, "editor.lua", "StepEachClientOnce", "StepSyncAnswer", "StepPollChecksText", "StepCancel", "StepStartSweeps")
 	nvim(append(env, "NVIMLSP_PLUGIN=1", "NVIMLSP_BIN="+bin, "GODA_RTP="+gd, "GODA_CMP_RTP="+cd), "blocked.lua",
-		"BlockedByNotification")
+		"BlockedByNotification", "ChainBeginCancels")
 	assumptions()
 }
 
@@ -240,12 +240,12 @@ func goTests(bin string) {
 			result(pass, name, "")
 		}
 	}
-	for _, name := range []string{"NoteGatherOutsideNotification", "FindingF1", "FindingF2"} {
+	for _, name := range []string{"NoteGatherOutsideNotification", "BeginCancels", "FindingF2"} {
 		if !seen[name] {
 			say(cannot, "%s gave no result (%v)\n%s", name, runErr, indent(out))
 		}
 	}
-	findings(out, "F1 go", "F2 go")
+	findings(out, "F2 go")
 }
 
 func nvim(env []string, script string, names ...string) {
@@ -265,9 +265,6 @@ func nvim(env []string, script string, names ...string) {
 	if !strings.Contains(out, "\nEND") {
 		say(cannot, "%s did not run to its end (%v)\n%s", script, err, indent(out))
 	}
-	if script == "editor.lua" {
-		findings(out, "F1 lua")
-	}
 }
 
 // --- Model -----------------------------------------------------------------
@@ -276,12 +273,12 @@ var constants = []string{
 	"TickMovesWithText", "UiDropsOldText", "EngineDropsOldRequest", "EngineReasksIncomplete", "EngineShowsNonEmptyList",
 	"EngineReplacesEmit", "EngineBoundsGather", "NotifyIsRun", "BlockedEditorServesCalls", "WaitRunsCallbacks",
 	"CallbackAtMostOnce", "GatherOutsideNotification",
-	"PollChecksText", "PollWaits", "PollNeedsEveryAnswer", "StartSweeps", "AwaitCancels", "AskSeesSyncAnswer",
+	"PollChecksText", "PollWaits", "PollNeedsEveryAnswer", "AwaitCancels", "BeginCancels", "AskSeesSyncAnswer",
 }
 
 var promises = []string{
 	"NoOldTextShown", "NoPlaceholderShown", "NoSupersededShown", "OldAnswerKeepsPopup", "NoAnswerTwice", "NoAnswerLost",
-	"EveryRequestEnds", "BlockedEditorGetsAnswer", "KnownRequestIsForgotten", "UnknownRequestIsSwept",
+	"EveryRequestEnds", "BlockedEditorGetsAnswer", "NothingStaysPending",
 }
 
 // fewest is how many states a full run must visit at least.
@@ -306,7 +303,7 @@ var experiments = []experiment{
 	{ofDependency, "EngineShowsNonEmptyList", "OldAnswerKeepsPopup"},
 	{ofDependency, "EngineReplacesEmit", "NoAnswerTwice"},
 	{ofDependency, "EngineBoundsGather", "EveryRequestEnds"},
-	{ofDependency, "NotifyIsRun", "KnownRequestIsForgotten"},
+	{ofDependency, "NotifyIsRun", "NothingStaysPending"},
 	{ofDependency, "BlockedEditorServesCalls", "BlockedEditorGetsAnswer"},
 	{ofDependency, "WaitRunsCallbacks", "BlockedEditorGetsAnswer"},
 	{ofDependency, "CallbackAtMostOnce", "NoAnswerTwice"},
@@ -314,17 +311,16 @@ var experiments = []experiment{
 	{"needed of the product", "PollChecksText", "OldAnswerKeepsPopup"},
 	{"needed of the product", "PollWaits", "BlockedEditorGetsAnswer"},
 	{"needed of the product", "PollNeedsEveryAnswer", "NoAnswerLost"},
-	{"needed of the product", "StartSweeps", "UnknownRequestIsSwept"},
-	{"needed of the product", "AwaitCancels", "KnownRequestIsForgotten"},
+	{"needed of the product", "AwaitCancels", "NothingStaysPending"},
+	{"needed of the product", "BeginCancels", "NothingStaysPending"},
 	{"needed of the product", "AskSeesSyncAnswer", "BlockedEditorGetsAnswer"},
 
-	{"finding F1", "", "NothingStaysPending"},
 	{"finding F2", "", "OldTextKeepsPopup"},
 
 	{"the model reaches", "", "SceneBothClientsShown"},
 	{"the model reaches", "", "SceneStale"},
 	{"the model reaches", "", "SceneBlockedAnswered"},
-	{"the model reaches", "", "SceneUnknownSwept"},
+	{"the model reaches", "", "SceneLateCancelled"},
 	{"the model reaches", "", "SceneCancelled"},
 }
 
@@ -391,7 +387,7 @@ var (
 	// The last coverage report of TLC: <Action line ...>: distinct:generated
 	action  = regexp.MustCompile(`(?m)^<(\w+) line \d+.*>: (\d+):(\d+)`)
 	step    = regexp.MustCompile(`(?m)^State \d+: <.*`)
-	actions = []string{"Edit", "RunCancels", "Complete", "Request", "Dequeue", "RunStart", "RunPoll", "GetsId", "GetsAnswer", "TimesOut", "GivesUp", "Show", "ServerAnswers", "RunCallback"}
+	actions = []string{"Edit", "RunCancels", "Complete", "Request", "Dequeue", "RunStart", "RunPoll", "GetsId", "GetsAnswer", "TimesOut", "GivesUp", "CancelsLate", "Show", "ServerAnswers", "RunCallback"}
 )
 
 func judge(e experiment, out string, states int, err error) {
@@ -458,7 +454,7 @@ func model() {
 // with "goda-cmp/" is in the module goda-cmp.vim: no test can show that its
 // functions drop a superseded request in every order.
 var covered = []string{
-	source + "/nvimlsp.go GatherStream await start poll resolve",
+	source + "/nvimlsp.go GatherStream await cancelRequest begin start poll resolve",
 	source + "/item.go placeholder",
 	source + "/nvimlsp.lua register ask is_stale M.cancel M.start M.resolve M.poll",
 	"goda-cmp/cmp/plugin.go complete gather",
