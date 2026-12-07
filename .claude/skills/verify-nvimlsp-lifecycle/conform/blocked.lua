@@ -118,6 +118,31 @@ check("NotifyIsRun", function()
     silent = false
 end)
 
+-- The context ends while the call of M.start waits for a busy Neovim
+-- (BeginCancels). Neovim cannot see when the gather calls, so a gather that
+-- ended before its call is tried again with a busier Neovim.
+check("ChainBeginCancels", function()
+    local s = buffer()
+    silent = true
+    for _, busy in ipairs { 200, 800, 3200 } do
+        complete()
+        vim.uv.sleep(busy)
+        vim.fn["goda#notify"]("cmp", "hide", "lua", vim.empty_dict())
+        vim.uv.sleep(busy)
+        local asked = vim.wait(2000, function()
+            return #s.requests > 0
+        end, 5)
+        if asked then
+            break
+        end
+    end
+    wait("the server is asked, and hears $/cancelRequest", function()
+        return #s.requests == 1 and s.cancels[1] == s.requests[1].id
+    end)
+    eq(L.pending(require "goda_cmp.source.nvimlsp"), {}, "pending")
+    silent = false
+end)
+
 -- goda_cmp#_fresh(), which a UI asks before it shows a list: for the list the
 -- engine sent, then after a newer request, then after an edit.
 check("UiDropsOldText", function()

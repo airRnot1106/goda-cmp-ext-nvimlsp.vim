@@ -34,8 +34,8 @@ CONSTANTS
     PollChecksText,     \* M.poll: if is_stale(p)
     PollWaits,          \* M.poll: vim.wait(0)
     PollNeedsEveryAnswer, \* M.poll: done = next(p.requests) == nil
-    StartSweeps,        \* M.start: the loop over pending
     AwaitCancels,       \* await: the deferred cancel
+    BeginCancels,       \* begin: the cancel once the id arrives
     AskSeesSyncAnswer   \* ask: if ok and not answered
 
 VARIABLES
@@ -58,11 +58,10 @@ VARIABLES
     slot,       \* per client: answers in the engine's list
     cancels,    \* M.cancel notifications that did not run yet
     cached,     \* the engine keeps the placeholder as the source's result
-    overdue,    \* ghost: pending entries a sweep passed over
     last        \* ghost: the last thing the popup did
 
 vars == <<text, tick, blocked, kind, go, live, super, knew, rtick, rtext, lua, ask,
-          results, mail, fresh, found, end, list, slot, cancels, cached, overdue, last>>
+          results, mail, fresh, found, end, list, slot, cancels, cached, last>>
 
 Req == 1..Last
 NoMail == [what |-> "none", done |-> FALSE, stale |-> FALSE, fresh |-> TRUE, got |-> [c \in Client |-> 0]]
@@ -86,7 +85,7 @@ Init ==
     /\ end = [r \in Req |-> ""]
     /\ list = [r \in Req |-> "none"]
     /\ slot = [r \in Req |-> Zero]
-    /\ cancels = {} /\ cached = FALSE /\ overdue = {} /\ last = Nothing
+    /\ cancels = {} /\ cached = FALSE /\ last = Nothing
 
 Begun(r) == go[r] # "new"
 Over(r) == go[r] = "ended"
@@ -105,7 +104,7 @@ Edit ==
     /\ text' = text + 1
     /\ IF TickMovesWithText THEN tick' = tick + 1 ELSE tick' \in {tick, tick + 1}
     /\ UNCHANGED <<blocked, kind, go, live, super, knew, rtick, rtext, lua, ask, results,
-                   mail, fresh, found, end, list, slot, cancels, cached, overdue, last>>
+                   mail, fresh, found, end, list, slot, cancels, cached, last>>
 
 Next1(r) == ~Begun(r) /\ \A q \in Req: q < r => Begun(q)
 
@@ -121,7 +120,7 @@ Complete(r) ==
             /\ list' = [list EXCEPT ![r] = "placeholder"]
        ELSE /\ go' = [go EXCEPT ![r] = "starting"] /\ UNCHANGED <<end, list>>
     /\ UNCHANGED <<text, tick, blocked, kind, knew, lua, ask, results, mail, fresh, found,
-                   slot, cancels, cached, overdue, last>>
+                   slot, cancels, cached, last>>
 
 \* goda#request('cmp', 'preview' or 'resolve', ...): Neovim waits in rpcrequest().
 \* internal/order lets it run after the notifications before it.
@@ -132,14 +131,14 @@ Request(r) ==
     /\ rtick' = [rtick EXCEPT ![r] = tick] /\ rtext' = [rtext EXCEPT ![r] = text]
     /\ go' = [go EXCEPT ![r] = "queued"]
     /\ UNCHANGED <<text, tick, live, super, knew, lua, ask, results, mail, fresh, found,
-                   end, list, slot, cancels, cached, overdue, last>>
+                   end, list, slot, cancels, cached, last>>
 
 Dequeue(r) ==
     /\ go[r] = "queued"
     /\ GatherOutsideNotification \/ \A q \in Req: q < r => Over(q)
     /\ go' = [go EXCEPT ![r] = "starting"]
     /\ UNCHANGED <<text, tick, blocked, kind, live, super, knew, rtick, rtext, lua, ask,
-                   results, mail, fresh, found, end, list, slot, cancels, cached, overdue, last>>
+                   results, mail, fresh, found, end, list, slot, cancels, cached, last>>
 
 ----------------------------------------------------------------------------
 \* Neovim.
@@ -150,11 +149,9 @@ RunStart(r) ==
     /\ ~(Over(r) /\ end[r] # "gave up")
     /\ LET flushed == Flushed(lua)
            old(q) == flushed[q] = "pending" /\ rtick[q] # tick
-           sweeps == kind[r] = "gather" /\ StartSweeps
-           swept == [q \in Req |-> IF sweeps /\ old(q) THEN "gone" ELSE flushed[q]]
+           swept == [q \in Req |-> IF kind[r] = "gather" /\ old(q) THEN "gone" ELSE flushed[q]]
            asks == kind[r] = "ask" \/ rtick[r] = tick
        IN /\ lua' = [swept EXCEPT ![r] = "pending"]
-          /\ overdue' = overdue \cup {q \in Req: kind[r] = "gather" /\ old(q) /\ swept[q] = "pending"}
           /\ \E now \in SUBSET Client:     \* the clients that answer inside client:request()
                /\ ~asks => now = {}
                /\ ask' = [ask EXCEPT ![r] = [c \in Client |->
@@ -164,7 +161,7 @@ RunStart(r) ==
                /\ results' = [results EXCEPT ![r] = [c \in Client |-> IF c \in now THEN 1 ELSE 0]]
     /\ rtick' = IF kind[r] = "ask" THEN [rtick EXCEPT ![r] = tick] ELSE rtick
     /\ cancels' = LeftCancels
-    /\ mail' = IF Over(r) THEN mail ELSE [mail EXCEPT ![r] = [NoMail EXCEPT !.what = "id"]]
+    /\ mail' = [mail EXCEPT ![r] = [NoMail EXCEPT !.what = "id"]]
     /\ UNCHANGED <<text, tick, blocked, kind, go, live, super, knew, rtext, fresh, found, end,
                    list, slot, cached, last>>
 
@@ -173,7 +170,7 @@ ServerAnswers(r, c) ==
     /\ ask[r][c] = "asked"
     /\ ask' = [ask EXCEPT ![r][c] = "scheduled"]
     /\ UNCHANGED <<text, tick, blocked, kind, go, live, super, knew, rtick, rtext, lua, results,
-                   mail, fresh, found, end, list, slot, cancels, cached, overdue, last>>
+                   mail, fresh, found, end, list, slot, cancels, cached, last>>
 
 \* The callback of ask(), from Neovim's loop.
 RunCallback(r, c) ==
@@ -183,14 +180,14 @@ RunCallback(r, c) ==
     /\ ask' = [ask EXCEPT ![r][c] = "called"]
     /\ results' = [results EXCEPT ![r][c] = IF lua[r] = "pending" THEN @ + 1 ELSE @]
     /\ UNCHANGED <<text, tick, blocked, kind, go, live, super, knew, rtick, rtext, lua, mail,
-                   fresh, found, end, list, slot, cancels, cached, overdue, last>>
+                   fresh, found, end, list, slot, cancels, cached, last>>
 
 \* M.cancel, from the timer of goda#_notify.
 RunCancels ==
     /\ blocked = 0 /\ NotifyIsRun /\ cancels # {}
     /\ lua' = Flushed(lua) /\ cancels' = {}
     /\ UNCHANGED <<text, tick, blocked, kind, go, live, super, knew, rtick, rtext, ask, results,
-                   mail, fresh, found, end, list, slot, cached, overdue, last>>
+                   mail, fresh, found, end, list, slot, cached, last>>
 
 \* M.poll. A poll that finds nothing and changes nothing is no step.
 RunPoll(r) ==
@@ -213,7 +210,7 @@ RunPoll(r) ==
                 [what |-> "poll", done |-> done \/ stale, stale |-> stale, fresh |-> rtext[r] = text,
                  got |-> IF stale THEN Zero ELSE res2[r]]]
     /\ UNCHANGED <<text, tick, blocked, kind, go, live, super, knew, rtick, rtext, fresh, found, end,
-                   list, slot, cached, overdue, last>>
+                   list, slot, cached, last>>
 
 ----------------------------------------------------------------------------
 \* Go.
@@ -225,7 +222,7 @@ GetsId(r) ==
     /\ go' = [go EXCEPT ![r] = "polling"] /\ knew' = [knew EXCEPT ![r] = TRUE]
     /\ mail' = [mail EXCEPT ![r] = NoMail]
     /\ UNCHANGED <<text, tick, blocked, kind, live, super, rtick, rtext, lua, ask, results, fresh,
-                   found, end, list, slot, cancels, cached, overdue, last>>
+                   found, end, list, slot, cancels, cached, last>>
 
 \* await hands the answer to the function of GatherStream (or of resolve).
 GetsAnswer(r) ==
@@ -246,7 +243,7 @@ GetsAnswer(r) ==
                                                  ELSE [c \in Client |-> slot[r][c] + have[c]]]
                   /\ cached' = IF m.done THEN m.stale ELSE cached
     /\ UNCHANGED <<text, tick, kind, live, super, knew, rtick, rtext, lua, ask, results,
-                   cancels, overdue, last>>
+                   cancels, last>>
 
 \* resolveTimeout for an ask, sourceTimeout for a gather.
 TimesOut(r) ==
@@ -254,20 +251,29 @@ TimesOut(r) ==
     /\ kind[r] = "ask" \/ EngineBoundsGather
     /\ live' = [live EXCEPT ![r] = FALSE]
     /\ UNCHANGED <<text, tick, blocked, kind, go, super, knew, rtick, rtext, lua, ask, results,
-                   mail, fresh, found, end, list, slot, cancels, cached, overdue, last>>
+                   mail, fresh, found, end, list, slot, cancels, cached, last>>
 
-\* The context is done: rpc.call drops the reply, await returns and cancels. The
-\* engine keeps what was emitted, and closes the popup when nothing was.
+\* The context is done: rpc.call drops the reply of a poll, await returns and
+\* cancels. The goroutine of begin still waits for the id of a start. The engine
+\* keeps what was emitted, and closes the popup when nothing was.
 GivesUp(r) ==
     /\ go[r] \in {"starting", "polling"} /\ ~live[r]
     /\ go' = [go EXCEPT ![r] = "ended"] /\ end' = [end EXCEPT ![r] = "gave up"]
     /\ cancels' = IF go[r] = "polling" /\ AwaitCancels THEN cancels \cup {r} ELSE cancels
-    /\ mail' = [mail EXCEPT ![r] = NoMail]
+    /\ mail' = IF go[r] = "starting" THEN mail ELSE [mail EXCEPT ![r] = NoMail]
     /\ blocked' = Free(r)
     /\ list' = IF kind[r] = "gather" /\ ~super[r] /\ slot[r] = Zero
                THEN [list EXCEPT ![r] = "empty"] ELSE list
     /\ UNCHANGED <<text, tick, kind, live, super, knew, rtick, rtext, lua, ask, results, fresh,
-                   found, slot, cached, overdue, last>>
+                   found, slot, cached, last>>
+
+\* The goroutine of begin gets the id after the request gave up, and cancels.
+CancelsLate(r) ==
+    /\ Over(r) /\ mail[r].what = "id" /\ BeginCancels
+    /\ cancels' = cancels \cup {r}
+    /\ mail' = [mail EXCEPT ![r] = NoMail]
+    /\ UNCHANGED <<text, tick, blocked, kind, go, live, super, knew, rtick, rtext, lua, ask,
+                   results, fresh, found, end, list, slot, cached, last>>
 
 \* The engine shows the list, or closes the popup for an empty one.
 Show(r) ==
@@ -280,7 +286,7 @@ Show(r) ==
                   ELSE [what |-> IF closes THEN "close" ELSE list[r], old |-> rtext[r] # text,
                         pollOld |-> ~fresh[r], super |-> super[r]]
     /\ UNCHANGED <<text, tick, blocked, kind, go, live, super, knew, rtick, rtext, lua, ask,
-                   results, mail, fresh, found, end, slot, cancels, cached, overdue>>
+                   results, mail, fresh, found, end, slot, cancels, cached>>
 
 ----------------------------------------------------------------------------
 
@@ -290,7 +296,7 @@ Steps(r) ==
     \/ Dequeue(r) \/ RunStart(r) \/ RunPoll(r) \/ GetsId(r) \/ GetsAnswer(r) \/ GivesUp(r)
 
 Progress == \/ RunCancels
-            \/ \E r \in Req: Steps(r) \/ TimesOut(r) \/ Show(r) \/ \E c \in Client: RunCallback(r, c)
+            \/ \E r \in Req: Steps(r) \/ CancelsLate(r) \/ TimesOut(r) \/ Show(r) \/ \E c \in Client: RunCallback(r, c)
 
 Next ==
     \/ Edit
@@ -304,6 +310,7 @@ Next ==
     \/ \E r \in Req: GetsAnswer(r)
     \/ \E r \in Req: TimesOut(r)
     \/ \E r \in Req: GivesUp(r)
+    \/ \E r \in Req: CancelsLate(r)
     \/ \E r \in Req: Show(r)
     \/ \E r \in Req, c \in Client: ServerAnswers(r, c)
     \/ \E r \in Req, c \in Client: RunCallback(r, c)
@@ -347,13 +354,7 @@ BlockedEditorGetsAnswer ==
     IN blocked # 0 /\ (\A q \in waited, c \in Client: ask[q][c] # "asked")
         => \E q \in waited: ENABLED Steps(q)
 
-\* A request whose id Go knew leaves nothing in pending.
-KnownRequestIsForgotten == Quiet => \A r \in Req: ~(knew[r] /\ lua[r] = "pending")
-
-\* A request whose id Go never knew goes at the next start after an edit.
-UnknownRequestIsSwept == \A r \in overdue: lua[r] # "pending"
-
-\* FINDING F1. Nothing stays in pending once everything came to rest.
+\* Nothing stays in pending once everything came to rest.
 NothingStaysPending == Quiet => \A r \in Req: lua[r] # "pending"
 
 \* FINDING F2. The answer to older text never closes the popup.
@@ -366,6 +367,6 @@ SceneBothClientsShown == ~(\E r \in Req: end[r] = "done" /\ slot[r] = [c \in Cli
                              /\ last.what = "items" /\ ~last.old)
 SceneStale == ~(\E r \in Req: end[r] = "stale")
 SceneBlockedAnswered == ~(\E r \in Req: kind[r] = "ask" /\ end[r] = "done" /\ \E c \in Client: found[r][c] = 1)
-SceneUnknownSwept == ~(\E r \in Req: end[r] = "gave up" /\ ~knew[r] /\ lua[r] = "gone")
+SceneLateCancelled == ~(\E r \in Req: end[r] = "gave up" /\ ~knew[r] /\ lua[r] = "gone" /\ rtick[r] = tick)
 SceneCancelled == ~(\E r \in Req: end[r] = "gave up" /\ knew[r] /\ lua[r] = "gone")
 =============================================================================

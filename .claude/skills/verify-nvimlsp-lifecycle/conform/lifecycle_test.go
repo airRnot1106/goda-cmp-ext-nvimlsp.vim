@@ -343,12 +343,12 @@ func TestNoteGatherOutsideNotification(t *testing.T) {
 	within(t, "the request ends", idle)
 }
 
-// The Go half of finding F1: the context ends while M.start runs.
-func TestFindingF1(t *testing.T) {
+// The context ends while M.start runs: the source returns, and cancels the
+// request once M.start answers (BeginCancels).
+func TestBeginCancels(t *testing.T) {
 	e := newEditor()
 	started, release := make(chan struct{}), make(chan struct{})
 	e.onStart = func() { close(started); <-release }
-	e.onPoll = func(int, int) string { return staleAnswer }
 	ctx, cancel := context.WithCancel(context.Background())
 	returned := make(chan struct{})
 	go func() {
@@ -358,20 +358,9 @@ func TestFindingF1(t *testing.T) {
 	}()
 	within(t, "M.start runs", started)
 	cancel()
-	select {
-	case <-returned:
-	case <-time.After(time.Second): // it waits for the id
-	}
+	within(t, "GatherStream returns while M.start runs", returned)
 	close(release)
-	within(t, "GatherStream returns", returned)
-	for range 500 {
-		if e.cancelled(1)() {
-			t.Log("FINDING F1 go: absent")
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Log("FINDING F1 go: present")
+	eventually(t, "the source cancels request 1", e.cancelled(1))
 }
 
 // Finding F2: the text changes after the last poll and before the engine acts.
