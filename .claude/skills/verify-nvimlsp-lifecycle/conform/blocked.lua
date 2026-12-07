@@ -119,14 +119,23 @@ check("NotifyIsRun", function()
 end)
 
 -- The context ends while the call of M.start waits for a busy Neovim
--- (BeginCancels). Without the sleep, the gather could end before it calls.
+-- (BeginCancels). Neovim cannot see when the gather calls, so a gather that
+-- ended before its call is tried again with a busier Neovim.
 check("ChainBeginCancels", function()
     local s = buffer()
     silent = true
-    complete()
-    vim.uv.sleep(200)
-    vim.fn["goda#notify"]("cmp", "hide", "lua", vim.empty_dict())
-    vim.uv.sleep(200)
+    for _, busy in ipairs { 200, 800, 3200 } do
+        complete()
+        vim.uv.sleep(busy)
+        vim.fn["goda#notify"]("cmp", "hide", "lua", vim.empty_dict())
+        vim.uv.sleep(busy)
+        local asked = vim.wait(2000, function()
+            return #s.requests > 0
+        end, 5)
+        if asked then
+            break
+        end
+    end
     wait("the server is asked, and hears $/cancelRequest", function()
         return #s.requests == 1 and s.cancels[1] == s.requests[1].id
     end)
