@@ -466,6 +466,85 @@ func TestContextEndCancelsTheRequest(t *testing.T) {
 	}
 }
 
+// lateHost holds back what Neovim does for expr until release is closed. As
+// the transport does, Call returns when ctx ends, and Neovim runs the call anyway.
+type lateHost struct {
+	sdk.Host
+	expr          string
+	sent, release chan struct{}
+}
+
+func (h *lateHost) Call(ctx context.Context, fn string, args ...any) (any, error) {
+	if args[0] != h.expr {
+		return h.Host.Call(ctx, fn, args...)
+	}
+	type reply struct {
+		v   any
+		err error
+	}
+	replies := make(chan reply, 1)
+	go func() {
+		<-h.release
+		v, err := h.Host.Call(context.Background(), fn, args...)
+		replies <- reply{v, err}
+	}()
+	close(h.sent)
+	select {
+	case r := <-replies:
+		return r.v, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func TestRequestThatNeovimStartsAfterItsContextEndedIsCancelled(t *testing.T) {
+	c := newContext("fo", "")
+	item := cmp.Item{Word: "foo", UserData: &itemData{
+		client: client{ID: 1, Resolvable: true}, request: newRequest(c), list: &completionList{}, raw: json.RawMessage(`{"label":"foo"}`),
+	}}
+	s := New(Params{EnableResolveItem: true})
+	for _, tt := range []struct {
+		name, expr string
+		id         int
+		run        func(context.Context, sdk.Host) error
+	}{
+		{"completion", startExpr, 7, func(ctx context.Context, h sdk.Host) error {
+			_, err := s.Gather(ctx, h, c)
+			return err
+		}},
+		{"resolve", resolveExpr, 8, func(ctx context.Context, h sdk.Host) error {
+			_, err := s.Resolve(ctx, h, cmp.DoneArgs{Context: c, Item: item})
+			return err
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			n := &neovim{}
+			h := &lateHost{Host: n.host(), expr: tt.expr, sent: make(chan struct{}), release: make(chan struct{})}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() { done <- tt.run(ctx, h) }()
+			<-h.sent
+			cancel()
+			select {
+			case err := <-done:
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("err = %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("the source waited for Neovim after its context ended")
+			}
+			close(h.release)
+			for deadline := time.Now().Add(5 * time.Second); len(n.cancelled()) == 0 && time.Now().Before(deadline); {
+				time.Sleep(pollInterval)
+			}
+			if got, want := n.cancelled(), []any{tt.id}; !reflect.DeepEqual(got, want) {
+				t.Errorf("cancels = %v, want %v", got, want)
+			}
+		})
+	}
+}
+
 func TestFinishedRequestIsNotCancelled(t *testing.T) {
 	n := &neovim{polls: []string{answered(result(1, "utf-16", `[{"label":"foo"}]`))}}
 	gather(t, New(Params{}), n, newContext("fo", ""))
