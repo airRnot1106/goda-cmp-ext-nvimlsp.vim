@@ -139,12 +139,8 @@ func (s *Source) GatherStream(ctx context.Context, h sdk.Host, c *cmp.Context, e
 func await(ctx context.Context, h sdk.Host, id int, each func(*answer) error) error {
 	running := true
 	defer func() {
-		if !running {
-			return
-		}
-		// ctx may be done already, and Neovim has to hear about it anyway.
-		if err := h.Notify(context.Background(), "luaeval", cancelExpr, id); err != nil {
-			log.Printf("nvimlsp: cancel: %v", err)
+		if running {
+			cancelRequest(h, id)
 		}
 	}()
 	tick := time.NewTicker(pollInterval)
@@ -172,22 +168,55 @@ func await(ctx context.Context, h sdk.Host, id int, each func(*answer) error) er
 	}
 }
 
+// cancelRequest takes no context, since the one of the request may be done already.
+func cancelRequest(h sdk.Host, id int) {
+	if err := h.Notify(context.Background(), "luaeval", cancelExpr, id); err != nil {
+		log.Printf("nvimlsp: cancel: %v", err)
+	}
+}
+
+// begin starts a request with startExpr or resolveExpr and returns its id, 0
+// when there is nothing to wait for. Neovim runs the call even when ctx ends
+// first. In that case, the request is cancelled once its id arrives, because
+// a cancel sent before that can run ahead of the start.
+func begin(ctx context.Context, h sdk.Host, expr string, args map[string]any) (int, error) {
+	type reply struct {
+		id  int
+		err error
+	}
+	replies := make(chan reply)
+	go func() {
+		var id int
+		v, err := h.Call(context.WithoutCancel(ctx), "luaeval", expr, args)
+		if err == nil {
+			if err = sdk.Decode(v, &id); err != nil {
+				err = fmt.Errorf("nvimlsp: %s answered %v: %w", expr, v, err)
+			}
+		}
+		select {
+		case replies <- reply{id, err}:
+		case <-ctx.Done():
+			if id != 0 {
+				cancelRequest(h, id)
+			}
+		}
+	}()
+	select {
+	case r := <-replies:
+		return r.id, r.err
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+}
+
 func (s *Source) start(ctx context.Context, h sdk.Host, r *request, tick int64) (int, error) {
-	v, err := h.Call(ctx, "luaeval", startExpr, map[string]any{
+	return begin(ctx, h, startExpr, map[string]any{
 		"bufnr":      r.bufnr,
 		"tick":       tick,
 		"lnum":       r.lnum,
 		"input":      r.input,
 		"incomplete": s.wasIncomplete(r),
 	})
-	if err != nil {
-		return 0, err
-	}
-	var id int
-	if err := sdk.Decode(v, &id); err != nil {
-		return 0, fmt.Errorf("nvimlsp: start answered %v: %w", v, err)
-	}
-	return id, nil
 }
 
 func (s *Source) wasIncomplete(r *request) bool {
@@ -260,20 +289,13 @@ func (d *itemData) resolve(ctx context.Context, h sdk.Host) (*itemData, error) {
 		return d, nil
 	}
 	raw := d.list.filled(d.raw, &d.item)
-	v, err := h.Call(ctx, "luaeval", resolveExpr, map[string]any{
+	id, err := begin(ctx, h, resolveExpr, map[string]any{
 		"clientId": d.client.ID,
 		"bufnr":    d.request.bufnr,
 		"item":     string(raw),
 	})
-	if err != nil {
+	if err != nil || id == 0 {
 		return d, err
-	}
-	var id int
-	if err := sdk.Decode(v, &id); err != nil {
-		return d, fmt.Errorf("nvimlsp: resolve answered %v: %w", v, err)
-	}
-	if id == 0 {
-		return d, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
 	defer cancel()
