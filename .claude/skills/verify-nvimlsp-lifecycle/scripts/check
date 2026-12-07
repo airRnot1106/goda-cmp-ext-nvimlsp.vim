@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Checks the request lifecycle of the nvimlsp source. See ../SKILL.md.
+#   check           the dependencies, and that nothing the model describes changed
+#   check --model   the same, and the model with TLC
+#   check --record  after a review: TLC, then record the model and the code at HEAD
+# Exit: 0 pass, 1 broken, 2 could not check (or a review is needed).
+set -u
+mode=${1:-}
+case $#$mode in
+    0 | 1--model | 1--record) ;;
+    *) echo "usage: check [--model | --record]"; exit 2 ;;
+esac
+skill=$(cd "$(dirname "$0")/.." && pwd -P) || exit 2
+root=$(cd "$skill/../../.." && pwd -P) || exit 2
+command -v nix >/dev/null || { echo "CANNOT CHECK: nix is not installed"; exit 2; }
+tmp=$(mktemp -d) || exit 2
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 2' INT TERM
+
+# What an editor around this shell, or the user's configuration, would change.
+unset VIM VIMRUNTIME NVIM NVIM_LISTEN_ADDRESS NVIM_APPNAME NVIMLSP_PLUGIN NVIM_LOG_FILE VIMINIT
+unset GOROOT GOFLAGS GOOS GOARCH JAVA_TOOL_OPTIONS _JAVA_OPTIONS
+export GOWORK=off GOTOOLCHAIN=local
+
+cd "$root" || exit 2
+nix=(nix --extra-experimental-features 'nix-command flakes')
+shell=("${nix[@]}" develop --no-update-lock-file "$root" -c)
+if [ -n "$mode" ]; then
+    shell+=("${nix[@]}" shell --no-update-lock-file --inputs-from "$root" nixpkgs#tlaplus -c)
+fi
+# A failure of nix or of the build leaves no verdict: it is no result of a check.
+"${shell[@]}" bash -c 'go build -p 1 -o "$1/checker" "$2/checker/main.go" && "$1/checker" "$@"' \
+    check "$tmp" "$skill" "$root" "$mode"
+verdict=$(cat "$tmp/verdict" 2>/dev/null)
+case $verdict in
+    0 | 1 | 2) exit "$verdict" ;;
+esac
+echo "CANNOT CHECK: the checker did not run to its end"
+exit 2

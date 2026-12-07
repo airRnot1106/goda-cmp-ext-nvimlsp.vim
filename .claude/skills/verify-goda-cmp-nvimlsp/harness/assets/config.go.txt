@@ -1,0 +1,60 @@
+// The goda-cmp configuration under verification: the one of the README, with
+// the pum UI and a small matcher and sorter. The harness copies it into a
+// throwaway module.
+package main
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/Shougo/goda-cmp-ui-pum.vim/ext/ui/pum"
+	"github.com/Shougo/goda-cmp.vim/cmp"
+	"github.com/airRnot1106/goda-cmp-ext-nvimlsp.vim/ext/source/nvimlsp"
+)
+
+type head struct{}
+
+func (head) Name() string { return "head" }
+func (head) Filter(_ context.Context, in cmp.FilterInput) ([]cmp.Item, error) {
+	var out []cmp.Item
+	for _, it := range in.Items {
+		if strings.HasPrefix(it.Filter(), in.Complete) {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+type bySortText struct{}
+
+func (bySortText) Name() string { return "sorttext" }
+func (bySortText) Filter(_ context.Context, in cmp.FilterInput) ([]cmp.Item, error) {
+	out := slices.Clone(in.Items)
+	slices.SortStableFunc(out, func(a, b cmp.Item) int { return strings.Compare(a.Sort(), b.Sort()) })
+	return out, nil
+}
+
+func main() {
+	b := cmp.New()
+	b.AddUI(pum.New())
+	b.AddFilter(head{})
+	b.AddFilter(bySortText{})
+	b.AddSource(nvimlsp.New(nvimlsp.Params{
+		EnableResolveItem:        true,
+		EnableAdditionalTextEdit: true,
+	}))
+	b.PatchGlobal(cmp.Config{
+		UI:      "pum",
+		Sources: []string{"nvimlsp"},
+		SourceOptions: map[string]cmp.SourceOption{
+			"nvimlsp": {
+				Mark:                   "[LSP]",
+				ForceCompletionPattern: `\.\w*`,
+				Matchers:               []string{"head"},
+				Sorters:                []string{"sorttext"},
+			},
+		},
+	})
+	b.Main()
+}
