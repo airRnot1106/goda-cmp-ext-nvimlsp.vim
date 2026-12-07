@@ -12,5 +12,4 @@ Each feature is the journey of that name in `../harness/journeys.go`. Drive it w
 
 - Real language servers, `goda_cmp#build()`, goda-cmp's native UI, command-line and terminal completion, Vim.
 - The selection that pum.vim drops when a slow server answers: the harness waits for the last list (`../harness/assets/rtp/`).
-- The cursor after accepting `name()` before `()`: the source leaves it before the parentheses.
 - That the stale check of `incomplete` can fail: no fault of `--faults` makes a stale answer visible.

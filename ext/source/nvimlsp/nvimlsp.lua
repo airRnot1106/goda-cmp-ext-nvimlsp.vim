@@ -207,6 +207,9 @@ function M.confirm(json)
     local edits = c.additionalTextEdits or {}
     local stop = math.min(col + c.tail, #line)
     if line:sub(c.start + 1, stop) == c.text and not c.snippet and #edits == 0 and not c.command then
+        if stop > col then
+            vim.api.nvim_win_set_cursor(0, { row, stop })
+        end
         return
     end
 
