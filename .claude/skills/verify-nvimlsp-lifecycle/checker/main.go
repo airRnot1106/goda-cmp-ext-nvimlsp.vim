@@ -40,13 +40,28 @@ const (
 
 var (
 	tmp, skill, root string
-	found            = map[int]int{} // verdict -> how many lines said so
+	found            = map[int]int{}     // verdict -> how many lines said so
+	checked          = map[string]bool{} // the conformance checks that gave a result
 )
 
 func say(verdict int, format string, a ...any) {
 	word := map[int]string{pass: "pass", broken: "BROKEN", cannot: "CANNOT CHECK", review: "REVIEW"}[verdict]
 	found[verdict]++
 	fmt.Printf("%-13s%s\n", word, fmt.Sprintf(format, a...))
+}
+
+// result is the outcome of one conformance check.
+func result(verdict int, name, detail string) {
+	checked[name] = true
+	say(verdict, "%s%s", name, detail)
+	if verdict != broken {
+		return
+	}
+	for _, e := range experiments {
+		if e.off == name {
+			fmt.Printf("    the model needs it for the promise %s\n", e.refutes)
+		}
+	}
 }
 
 func main() {
@@ -68,7 +83,7 @@ func main() {
 	switch {
 	case found[broken] > 0:
 		verdict = broken
-		fmt.Println("\nBROKEN: a promise of SKILL.md no longer holds")
+		fmt.Println("\nBROKEN: a promise of model/Lifecycle.tla no longer holds")
 	case found[cannot] > 0:
 		verdict = cannot
 		fmt.Println("\nCANNOT CHECK: this is not a pass")
@@ -158,10 +173,26 @@ func conformance() {
 		env = append(env, v+"="+dir)
 	}
 	env = append(env, "CONFORM="+filepath.Join(skill, "conform"), "SOURCE="+filepath.Join(root, source))
-	nvim(env, "editor.lua", "TickMovesWithText", "WaitRunsCallbacks", "CallbackAtMostOnce", "StepEachClientOnce",
-		"StepSyncAnswer", "StepPollChecksText", "StepCancel", "StepStartSweeps")
+	nvim(env, "editor.lua", "StepEachClientOnce", "StepSyncAnswer", "StepPollChecksText", "StepCancel", "StepStartSweeps")
 	nvim(append(env, "NVIMLSP_PLUGIN=1", "NVIMLSP_BIN="+bin, "GODA_RTP="+gd, "GODA_CMP_RTP="+cd), "blocked.lua",
-		"BlockedEditorServesCalls", "BlockedByNotification", "NotifyIsRun", "UiDropsOldText")
+		"BlockedByNotification")
+	assumptions()
+}
+
+// assumptions says which parts of the model nothing holds to the real code.
+func assumptions() {
+	tried := map[string]bool{}
+	for _, e := range experiments {
+		tried[e.off] = true
+		if e.what == ofDependency && !checked[e.off] {
+			say(cannot, "the model assumes %s, and no check in conform/ with that name gave a result", e.off)
+		}
+	}
+	for _, c := range constants {
+		if !tried[c] {
+			say(cannot, "no experiment shows what breaks without %s", c)
+		}
+	}
 }
 
 var findingLine = regexp.MustCompile(`FINDING (F\d) (\w+): (\w+)`)
@@ -197,19 +228,19 @@ func goTests(bin string) {
 		seen[name] = true
 		switch {
 		case m[1] == "FAIL":
-			say(broken, "%s\n%s", name, indent(body))
+			result(broken, name, "\n"+indent(body))
 		case m[1] == "SKIP":
-			say(cannot, "%s was skipped", name)
+			result(cannot, name, " was skipped")
 		case strings.HasPrefix(name, "Note"):
 			if _, note, ok := strings.Cut(body, "NOTE: "); ok {
 				line, _, _ := strings.Cut(note, "\n")
 				fmt.Printf("%-13s%s\n", "note", line)
 			}
 		case !strings.HasPrefix(name, "Finding"):
-			say(pass, "%s", name)
+			result(pass, name, "")
 		}
 	}
-	for _, name := range []string{"EngineBoundsGather", "EngineDropsOldRequest", "EngineReasksIncomplete", "EngineShowsNonEmptyList", "EngineReplacesEmit", "NoteGatherOutsideNotification", "FindingF1", "FindingF2"} {
+	for _, name := range []string{"NoteGatherOutsideNotification", "FindingF1", "FindingF2"} {
 		if !seen[name] {
 			say(cannot, "%s gave no result (%v)\n%s", name, runErr, indent(out))
 		}
@@ -224,7 +255,7 @@ func nvim(env []string, script string, names ...string) {
 	seen := map[string]bool{}
 	for _, m := range line.FindAllStringSubmatch(strings.ReplaceAll(out, "\r\n", "\n"), -1) {
 		seen[m[2]] = true
-		say(map[string]int{"PASS": pass, "FAIL": broken, "CANNOT": cannot}[m[1]], "%s%s", m[2], m[3])
+		result(map[string]int{"PASS": pass, "FAIL": broken, "CANNOT": cannot}[m[1]], m[2], m[3])
 	}
 	for _, name := range names {
 		if !seen[name] {
@@ -262,21 +293,23 @@ type experiment struct {
 	what, off, refutes string
 }
 
+const ofDependency = "needed of a dependency"
+
 var experiments = []experiment{
 	{"the promises hold", "", ""},
 	{"the promises hold", "GatherOutsideNotification", ""},
 
-	{"needed of a dependency", "TickMovesWithText", "NoOldTextShown"},
-	{"needed of a dependency", "UiDropsOldText", "NoOldTextShown"},
-	{"needed of a dependency", "EngineDropsOldRequest", "NoSupersededShown"},
-	{"needed of a dependency", "EngineReasksIncomplete", "NoPlaceholderShown"},
-	{"needed of a dependency", "EngineShowsNonEmptyList", "OldAnswerKeepsPopup"},
-	{"needed of a dependency", "EngineReplacesEmit", "NoAnswerTwice"},
-	{"needed of a dependency", "EngineBoundsGather", "EveryRequestEnds"},
-	{"needed of a dependency", "NotifyIsRun", "KnownRequestIsForgotten"},
-	{"needed of a dependency", "BlockedEditorServesCalls", "BlockedEditorGetsAnswer"},
-	{"needed of a dependency", "WaitRunsCallbacks", "BlockedEditorGetsAnswer"},
-	{"needed of a dependency", "CallbackAtMostOnce", "NoAnswerTwice"},
+	{ofDependency, "TickMovesWithText", "NoOldTextShown"},
+	{ofDependency, "UiDropsOldText", "NoOldTextShown"},
+	{ofDependency, "EngineDropsOldRequest", "NoSupersededShown"},
+	{ofDependency, "EngineReasksIncomplete", "NoPlaceholderShown"},
+	{ofDependency, "EngineShowsNonEmptyList", "OldAnswerKeepsPopup"},
+	{ofDependency, "EngineReplacesEmit", "NoAnswerTwice"},
+	{ofDependency, "EngineBoundsGather", "EveryRequestEnds"},
+	{ofDependency, "NotifyIsRun", "KnownRequestIsForgotten"},
+	{ofDependency, "BlockedEditorServesCalls", "BlockedEditorGetsAnswer"},
+	{ofDependency, "WaitRunsCallbacks", "BlockedEditorGetsAnswer"},
+	{ofDependency, "CallbackAtMostOnce", "NoAnswerTwice"},
 
 	{"needed of the product", "PollChecksText", "OldAnswerKeepsPopup"},
 	{"needed of the product", "PollWaits", "BlockedEditorGetsAnswer"},
@@ -544,8 +577,10 @@ func record() {
 		say(cannot, "%v", err)
 		return
 	}
-	if model(); found[broken]+found[cannot] > 0 {
-		return
+	for _, part := range []func(){conformance, model} {
+		if part(); found[broken]+found[cannot] > 0 {
+			return
+		}
 	}
 	var b strings.Builder
 	b.WriteString("commit " + strings.TrimSpace(commit) + "\n")

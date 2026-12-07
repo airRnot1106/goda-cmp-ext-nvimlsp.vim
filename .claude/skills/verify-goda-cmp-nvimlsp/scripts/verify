@@ -5,7 +5,7 @@ set -uo pipefail
 
 usage() {
     cat <<'USAGE'
-usage: verify [--against REF [--deps go|flake|all] [--build]] [--only JOURNEY] [--out DIR]
+usage: verify [--against REF [--deps go|flake|all]] [--only JOURNEY] [--out DIR] [--build]
        verify --doctor                 can this checkout be verified?
        verify --faults [--only FAULT]  do the journeys notice a broken dependency?
 
@@ -13,7 +13,8 @@ JOURNEY is candidates, preview, accept, incomplete or params.
 --against runs the same code and harness with the go.mod, go.sum and flake.lock
 of REF too, and shows how the evidence differs. --deps go takes only go.mod and
 go.sum from REF, --deps flake only flake.lock.
-It exits with 2 rather than build Neovim from source, unless --build is given.
+Outside CI it exits with 2 rather than build Neovim from source, unless --build
+is given.
 USAGE
 }
 
@@ -57,29 +58,11 @@ else
     out=$(cd -P "$out" && pwd) || exit 2
     [ -z "$(ls -A "$out")" ] || unverified "$out is not empty"
 fi
+system=$(nix --extra-experimental-features 'nix-command flakes' eval --impure --raw --expr builtins.currentSystem) || exit 2
 tmp=$(mktemp -d) || exit 2
 tmp=$(cd -P "$tmp" && pwd) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 trap 'exit 2' INT TERM HUP
-
-# cached FLAKE: can its shell be entered without building a package? The shell
-# itself (nix-shell.drv) is always built here, which takes no time, so nix's
-# --max-jobs 0 would be too strict.
-cached() {
-    local system plan drvs
-    system=$(nix --extra-experimental-features 'nix-command flakes' eval --impure --raw --expr builtins.currentSystem) || return 2
-    plan=$(nix --extra-experimental-features 'nix-command flakes' build --dry-run --no-link --no-update-lock-file \
-        "path:$1#devShells.$system.default" 2>&1) || {
-        echo "$plan" >&2
-        return 2
-    }
-    drvs=$(grep -E '^ +/nix/store/.*\.drv$' <<<"$plan" | grep -v -e '-nix-shell\.drv$')
-    [ -z "$drvs" ] || {
-        echo "NOT VERIFIED in no binary cache, so Nix would build from source (--build allows it, --deps go avoids it):"
-        echo "$drvs"
-        return 2
-    }
-}
 
 # one NAME OUT [REF]: the product's code as it is here, with the dependencies of REF.
 one() {
@@ -95,8 +78,8 @@ one() {
         export VERIFY_SOURCE="checkout at $(git -C "$repo" describe --always --dirty --abbrev=40 --exclude '*')"
     fi
     cp "$repo/flake.nix" "$stage/product/flake.lock" "$stage/flake/" || return 2
-    if [ -n "$against" ] && [ -z "$build" ]; then
-        cached "$stage/flake" || return 2
+    if [ -z "$build" ]; then
+        "$repo/.claude/scripts/require-cached" "path:$stage/flake#devShells.$system.default" || return 2
     fi
     nix --extra-experimental-features 'nix-command flakes' develop "path:$stage/flake" --no-update-lock-file --command \
         bash -c '

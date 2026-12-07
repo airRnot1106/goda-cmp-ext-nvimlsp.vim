@@ -9,6 +9,11 @@ import (
 	"strings"
 )
 
+// repin is what to do when the pinned UI does not fit the versions under test.
+const repin = `
+Put a goda-cmp-ui-pum.vim that fits them (version and go.sum line) and its pum.vim (nix flake prefetch
+github:Shougo/pum.vim/<rev>) in harness/assets/pins.json, then run verify and verify --faults.`
+
 const (
 	productModule = "github.com/airRnot1106/goda-cmp-ext-nvimlsp.vim"
 	cmpModule     = "github.com/Shougo/goda-cmp.vim"
@@ -164,7 +169,7 @@ func prepare(product, out string, f *fault) (b *built, err error) {
 	}
 	for path, version := range want {
 		if path != productModule && got[path] != version {
-			return b, fmt.Errorf("the pinned UI raises %s from %s to %s, so %s would not be what is verified", path, version, got[path], version)
+			return b, fmt.Errorf("the pinned UI raises %s from %s to %s, so %s would not be what is verified%s", path, version, got[path], version, repin)
 		}
 	}
 	if _, err := run1(config, "go", "mod", "download"); err != nil {
@@ -180,7 +185,7 @@ func prepare(product, out string, f *fault) (b *built, err error) {
 	}
 	b.bin = filepath.Join(b.dir, "goda-cmp")
 	if _, err := run1(config, "go", "build", "-mod=mod", pin.UI.Module+"/..."); err != nil {
-		return b, fmt.Errorf("the pinned UI does not compile with these versions: %w", err)
+		return b, fmt.Errorf("the pinned UI does not compile with these versions: %w%s", err, repin)
 	}
 	if _, err := run1(config, "go", "build", "-mod=mod", "-o", b.bin, "."); err != nil {
 		return b, regression{fmt.Errorf("the configuration does not compile: %w", err)}
