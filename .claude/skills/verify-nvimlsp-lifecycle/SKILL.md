@@ -8,7 +8,7 @@ description: Checks that a dependency update or a code change keeps the request 
 | When | Command, from the repository | Takes |
 | --- | --- | --- |
 | A dependency or any code changed | `.claude/skills/verify-nvimlsp-lifecycle/scripts/check` (CI runs this) | Seconds |
-| The model, or code that it describes, changed | the same with `--model` | About a minute, on one core |
+| The model, or code that it describes, changed | the same with `--model` | About two minutes, on one core |
 
 | Exit | Last line | Do |
 | --- | --- | --- |
