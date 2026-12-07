@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Verifies the nvimlsp source in a real Neovim with the dependencies of this
+# checkout. Exit status: 0 passed, 1 a feature regressed, 2 could not verify.
+set -uo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: verify [--against REF [--deps go|flake|all]] [--only JOURNEY] [--out DIR] [--build]
+       verify --doctor                 can this checkout be verified?
+       verify --faults [--only FAULT]  do the journeys notice a broken dependency?
+
+JOURNEY is candidates, preview, accept, incomplete or params.
+--against runs the same code and harness with the go.mod, go.sum and flake.lock
+of REF too, and shows how the evidence differs. --deps go takes only go.mod and
+go.sum from REF, --deps flake only flake.lock.
+Outside CI it exits with 2 rather than build Neovim from source, unless --build
+is given.
+USAGE
+}
+
+unverified() {
+    echo "NOT VERIFIED $*" >&2
+    exit 2
+}
+
+skill=$(cd -P "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || exit 2
+repo=$(git -C "$skill" rev-parse --show-toplevel) || unverified "not in a git checkout"
+against='' deps=all build='' out='' mode=run only=()
+while [ $# -gt 0 ]; do
+    case $1 in
+    --against) against=${2:?} && shift ;;
+    --deps) deps=${2:?} && shift ;;
+    --build) build=1 ;;
+    --only) only=(-only "${2:?}") && shift ;;
+    --out) out=${2:?} && shift ;;
+    --doctor) mode=doctor ;;
+    --faults) mode=faults ;;
+    -h | --help) usage && exit 0 ;;
+    *) usage >&2 && exit 2 ;;
+    esac
+    shift
+done
+[ -z "$against" ] || [ "$mode" = run ] || unverified "--against goes with no other mode"
+case $deps in
+all) files='go.mod go.sum flake.lock' ;;
+go) files='go.mod go.sum' ;;
+flake) files=flake.lock ;;
+*) usage >&2 && exit 2 ;;
+esac
+[ "$deps" = all ] || [ -n "$against" ] || unverified "--deps goes with --against"
+command -v nix >/dev/null || unverified "nix is not installed"
+
+if [ -z "$out" ]; then
+    mkdir -p "$skill/evidence" || exit 2
+    out=$(mktemp -d "$skill/evidence/$mode-XXXXXX") || exit 2
+else
+    mkdir -p "$out" || exit 2
+    out=$(cd -P "$out" && pwd) || exit 2
+    [ -z "$(ls -A "$out")" ] || unverified "$out is not empty"
+fi
+system=$(nix --extra-experimental-features 'nix-command flakes' eval --impure --raw --expr builtins.currentSystem) || exit 2
+tmp=$(mktemp -d) || exit 2
+tmp=$(cd -P "$tmp" && pwd) || exit 2
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 2' INT TERM HUP
+
+# one NAME OUT [REF]: the product's code as it is here, with the dependencies of REF.
+one() {
+    local stage=$tmp/$1 dir=$2 ref=${3:-} file code
+    mkdir -p "$stage/product" "$stage/flake" "$dir" || return 2
+    cp -R "$repo/ext" "$repo/go.mod" "$repo/go.sum" "$repo/flake.lock" "$stage/product/" || return 2
+    if [ -n "$ref" ]; then
+        for file in $files; do
+            git -C "$repo" show "$ref:$file" >"$stage/product/$file" || return 2
+        done
+        export VERIFY_SOURCE="code of the checkout, $files of $ref"
+    else
+        export VERIFY_SOURCE="checkout at $(git -C "$repo" describe --always --dirty --abbrev=40 --exclude '*')"
+    fi
+    cp "$repo/flake.nix" "$stage/product/flake.lock" "$stage/flake/" || return 2
+    if [ -z "$build" ]; then
+        "$repo/.claude/scripts/require-cached" "path:$stage/flake#devShells.$system.default" || return 2
+    fi
+    nix --extra-experimental-features 'nix-command flakes' develop "path:$stage/flake" --no-update-lock-file --command \
+        bash -c '
+            # nix develop leaves its temporary directory behind.
+            case ${TMPDIR:-} in */nix-shell.*) trap '"'"'rmdir "$TMPDIR" 2>/dev/null'"'"' EXIT ;; esac
+            GOWORK=off GOFLAGS= GOTOOLCHAIN=local go -C "$1" build -o "$2" . || exit 2
+            shift
+            "$@"' \
+        _ "$skill/harness" "$stage/harness" "$mode" -product "$stage/product" -out "$dir" ${only[@]+"${only[@]}"}
+    code=$?
+    case $code in
+    0 | 1) [ "$mode" != run ] || [ -s "$dir/evidence.json" ] || return 2 ;;
+    *) return 2 ;;
+    esac
+    return $code
+}
+
+if [ -z "$against" ]; then
+    one current "$out"
+    code=$?
+else
+    rev=$(git -C "$repo" rev-parse --verify --quiet "$against^{commit}") || unverified "no commit $against"
+    echo "== the dependencies of $against ($rev)"
+    one against "$out/against" "$rev"
+    before=$?
+    echo "== the dependencies of this checkout"
+    one current "$out/current"
+    code=$?
+    for file in versions.json evidence.json; do
+        if [ -s "$out/against/$file" ] && [ -s "$out/current/$file" ]; then
+            echo "== $file: $against -> checkout"
+            git --no-pager diff --no-index --no-color --src-prefix= --dst-prefix= "$out/against/$file" "$out/current/$file" >"$out/$file.diff"
+            if [ -s "$out/$file.diff" ]; then sed 1,4d "$out/$file.diff"; else echo "the same"; fi
+        fi
+    done
+    case $before in
+    1) echo "note: $against itself does not pass" ;;
+    2) [ $code -ne 0 ] || code=2 ;;
+    esac
+fi
+echo "evidence: $out"
+case $code in
+0) echo "PASSED" ;;
+1) echo "REGRESSED" ;;
+*) echo "NOT VERIFIED" && code=2 ;;
+esac
+exit $code

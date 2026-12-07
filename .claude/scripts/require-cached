@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# require-cached NIX-BUILD-ARGS...: exits with 2 when nix would build one of
+# these packages from source, which takes every core for minutes. CI may build.
+set -uo pipefail
+[ "${CI:-}" != true ] || exit 0
+plan=$(nix --extra-experimental-features 'nix-command flakes' build --dry-run --no-link --no-update-lock-file "$@" 2>&1) || {
+    echo "$plan" >&2
+    exit 2
+}
+# The shell itself is always built here, and that takes no time.
+drvs=$(grep -E '^ +/nix/store/.*\.drv$' <<<"$plan" | grep -v -e '-nix-shell\.drv$')
+[ -z "$drvs" ] || {
+    echo "In no binary cache, so nix would build from source. Ask the user, then pass --build:"
+    echo "$drvs"
+    exit 2
+}

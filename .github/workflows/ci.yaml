@@ -41,6 +41,16 @@ jobs:
           purge-created: 0
           purge-primary-key: never
       - run: nix develop -c go test -count=1 ./...
+      - id: verify
+        if: ${{ !cancelled() }}
+        run: .claude/skills/verify-goda-cmp-nvimlsp/scripts/verify --out "$RUNNER_TEMP/verify-evidence"
+      - if: ${{ failure() && steps.verify.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: verify-evidence-${{ matrix.os }}
+          path: ${{ runner.temp }}/verify-evidence
+      - if: ${{ !cancelled() }}
+        run: .claude/skills/verify-nvimlsp-lifecycle/scripts/check
 
   without-nix:
     runs-on: ubuntu-latest

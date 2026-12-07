@@ -1,0 +1,15 @@
+{
+  "ui": {
+    "module": "github.com/Shougo/goda-cmp-ui-pum.vim",
+    "version": "v0.1.0",
+    "sums": [
+      "github.com/Shougo/goda-cmp-ui-pum.vim v0.1.0 h1:LjHdZYkyK+60KuZQVQTyv/6ALNVeGv4NDlgnj6mWITo="
+    ]
+  },
+  "pum": {
+    "owner": "Shougo",
+    "repo": "pum.vim",
+    "rev": "0e52cb5183a97c1fa7cb1ffb7eba81eeea4fdd23",
+    "narHash": "sha256-uS6+Z6LTyxatw8npbVqbPwzkNei8hUdX2oT7xDB6FdM="
+  }
+}
