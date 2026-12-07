@@ -23,13 +23,7 @@ A pass covers two requests, two LSP clients and two edits in one buffer. Left ou
 
 ## Findings
 
-The current code breaks two promises. Every run replays them and prints `finding`, without changing the exit code, so that an update can still be judged.
-
-**F1, `NothingStaysPending`: an abandoned request can stay in `pending`, its servers never cancelled.**
-1. `cmp.complete` starts a gather, and Go calls `M.start`.
-2. The gather's context ends before the reply (a newer request, `hide`, or `sourceTimeout`). Go never learns the id, so `await` has nothing to cancel.
-3. `M.start` runs and registers the request.
-4. The sweep in `M.start` drops only stale entries. While that buffer is not edited, this entry is not stale, whatever happens in other buffers.
+The current code breaks one promise. Every run replays it and prints `finding`, without changing the exit code, so that an update can still be judged.
 
 **F2, `OldTextKeepsPopup`: an answer to older text can close the popup, which pum.vim takes as accepting an item.**
 1. `M.poll` hands over a last answer without candidates (or the gather times out without any). The text is current.

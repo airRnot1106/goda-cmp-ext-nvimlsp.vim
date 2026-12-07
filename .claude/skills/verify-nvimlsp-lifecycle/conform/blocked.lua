@@ -118,6 +118,22 @@ check("NotifyIsRun", function()
     silent = false
 end)
 
+-- The context ends while the call of M.start waits for a busy Neovim
+-- (BeginCancels). Without the sleep, the gather could end before it calls.
+check("ChainBeginCancels", function()
+    local s = buffer()
+    silent = true
+    complete()
+    vim.uv.sleep(200)
+    vim.fn["goda#notify"]("cmp", "hide", "lua", vim.empty_dict())
+    vim.uv.sleep(200)
+    wait("the server is asked, and hears $/cancelRequest", function()
+        return #s.requests == 1 and s.cancels[1] == s.requests[1].id
+    end)
+    eq(L.pending(require "goda_cmp.source.nvimlsp"), {}, "pending")
+    silent = false
+end)
+
 -- goda_cmp#_fresh(), which a UI asks before it shows a list: for the list the
 -- engine sent, then after a newer request, then after an edit.
 check("UiDropsOldText", function()
