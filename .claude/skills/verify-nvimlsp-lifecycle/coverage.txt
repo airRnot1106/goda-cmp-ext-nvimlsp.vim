@@ -1,4 +1,4 @@
-commit 8a0b119fd9ccc601623a860833f25623b99eff5a
+commit 7bf3cde6a63338cae822b19df54e37b0f1948f18
 ext/source/nvimlsp/item.go placeholder 60483f639b8e82c1
 ext/source/nvimlsp/nvimlsp.go GatherStream 3af7f04e3617bf34
 ext/source/nvimlsp/nvimlsp.go await 00d6f4f2e044b80c
@@ -14,6 +14,12 @@ ext/source/nvimlsp/nvimlsp.lua M.start c86d37182899a44d
 ext/source/nvimlsp/nvimlsp.lua ask b75884a982b9c8e7
 ext/source/nvimlsp/nvimlsp.lua is_stale 57c2e824c4d0d708
 ext/source/nvimlsp/nvimlsp.lua register c86e088398352f72
-goda-cmp/cmp/plugin.go complete 4cc8a1979278f007
-goda-cmp/cmp/plugin.go gather 2947791d70ddd44a
+goda-cmp/cmp/plugin.go begin a2f277b162e81f03
+goda-cmp/cmp/plugin.go complete 71aa6191ad2393a4
+goda-cmp/cmp/plugin.go gather 28b5714ece220990
+goda-cmp/cmp/plugin.go hide e79e1762ae487813
+goda-cmp/cmp/plugin.go show 9cc8b49777a6fdc4
+goda-cmp/cmp/plugin.go skips 7651e0c92c0f5cfa
+goda-cmp/cmp/plugin.go swapShown 65c025c2b44ca6d5
+goda-cmp/cmp/plugin.go uiFor 741021436942d0e1
 model/Lifecycle.tla experiments 5b392e58d00322ae

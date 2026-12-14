@@ -457,7 +457,7 @@ var covered = []string{
 	source + "/nvimlsp.go GatherStream await cancelRequest begin start poll resolve",
 	source + "/item.go placeholder",
 	source + "/nvimlsp.lua register ask is_stale M.cancel M.start M.resolve M.poll",
-	"goda-cmp/cmp/plugin.go complete gather",
+	"goda-cmp/cmp/plugin.go complete skips begin gather show uiFor swapShown hide",
 }
 
 func locate(path string) string {
