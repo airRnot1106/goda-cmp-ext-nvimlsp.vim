@@ -88,7 +88,7 @@ end
 ---@param args { bufnr: integer, tick: integer, lnum: integer, input: string, incomplete: boolean }
 ---@return integer id the id for poll() and cancel(), 0 when there is nothing to wait for
 function M.start(args)
-    -- Go has no id to cancel when it gave up during this call.
+    -- A plugin binary that exits cancels nothing.
     for id, p in pairs(pending) do
         if is_stale(p) then
             M.cancel(id)
