@@ -479,6 +479,14 @@ test("an edit past the cursor replaces that text too", function()
     eq(shown(), { "fmt.Println|" })
 end)
 
+test("an edit whose result is already in the line moves the cursor to its end", function()
+    buffer { "é.name|(é);" }
+    local tick = vim.api.nvim_buf_get_changedtick(0)
+    confirm { word = "name", typed = "n", start = 3, tail = 4, text = "name(é)" }
+    eq(shown(), { "é.name(é)|;" })
+    eq(vim.api.nvim_buf_get_changedtick(0), tick)
+end)
+
 test("an indentation fixing edit removes the indentation", function()
     buffer { "<div>", "  </div|foo>" }
     confirm { word = "</div", typed = "</d", start = 0, text = "</div" }

@@ -336,6 +336,16 @@ var journeys = []journey{
 			j.press("go to the second tab stop", "<Tab>", sel(8, "n", "call(x, n)"))
 			j.press("type over the second tab stop", "9", see(8, 9, 5, nil, on("call(x, 9)")...))
 			j.press("leave the snippet", "<Tab>", see(8, 10, 5, nil, on("call(x, 9)")...))
+
+			// The edit covers the parentheses after the cursor and keeps them.
+			base = on("call(x, 9)")
+			j.press("open a line for the kept parentheses", "<Esc>o();", see(9, 3, 5, nil, on("();")...))
+			j.press("go to their start", "<Esc>0i", see(9, 0, 5, nil, on("();")...))
+			j.press("type before the kept parentheses", "m", see(9, 1, 5, menu(0, -1, "main() Function [LSP]"), on("m();")...))
+			j.press("select the function that keeps them", "<C-n>", see(9, 4, 5, menu(0, 0, "main() Function [LSP]"), on("main();")...))
+			j.press("accepting goes past the kept parentheses", "<C-y>", see(9, 6, 6, nil, on("main();")...))
+			j.settle("after the kept parentheses")
+			j.press("type after the kept parentheses", "+", see(9, 7, 6, nil, on("main()+;")...))
 		},
 	},
 	{

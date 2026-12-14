@@ -87,6 +87,8 @@ var scenarios = map[string]scenario{
 				return []dict{item("prop", property, "1", dict{"filterText": "prop", "textEdit": dict{"newText": "->prop", "range": r.span("obj", "obj.")}})}
 			case "n":
 				return []dict{item("name(v)", function, "1", dict{"textEdit": dict{"newText": "name(v)", "range": r.span("", "n()")}})}
+			case "m":
+				return []dict{item("main()", function, "1", dict{"textEdit": dict{"newText": "main()", "range": r.span("", "m()")}})}
 			case "r":
 				return []dict{item("run", function, "1", dict{"command": dict{"title": "Run", "command": "verify.run", "arguments": []int{7}}})}
 			case "c":
