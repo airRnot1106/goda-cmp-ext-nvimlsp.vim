@@ -13,7 +13,7 @@ workflows:
         - 'dependabot/fetch-metadata@v3.1.0'
     '.github/workflows/pullfrog.yml':
         - 'actions/checkout@v6.1.0'
-        - 'pullfrog/pullfrog@v0.1.167'
+        - 'pullfrog/pullfrog@v0.1.168'
 dependencies:
     'actions/checkout@v6.1.0':
         ref: 'v6.1.0'
@@ -50,8 +50,8 @@ dependencies:
         commit: 'sha1-e0ea8f6061c766e5c1d927cea8be769a1c5108a9'
         owner_id: 60610456
         repo_id: 296639338
-    'pullfrog/pullfrog@v0.1.167':
-        ref: 'v0.1.167'
-        commit: 'sha1-4c869d474c6dbee54234b6d311124eedcec9729b'
+    'pullfrog/pullfrog@v0.1.168':
+        ref: 'v0.1.168'
+        commit: 'sha1-fc2bd4f6df921d1f77adb150f73cdba1caa85b30'
         owner_id: 223181266
         repo_id: 1032749534
