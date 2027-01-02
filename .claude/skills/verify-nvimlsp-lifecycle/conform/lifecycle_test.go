@@ -187,16 +187,28 @@ func newPlugin(t *testing.T, timeout int) sdk.Plugin {
 	return p
 }
 
-// complete sends cmp.complete. What it returns is closed once the engine is
-// done with it, also by an engine that gathers inside the notification.
-func complete(p sdk.Plugin, e *editor, seq, tick int64, input string) (handled, idle <-chan struct{}) {
-	h, i := make(chan struct{}), make(chan struct{})
+// start sends cmp.complete. What it returns is closed once the handler returned.
+func start(p sdk.Plugin, e *editor, seq, tick int64, input string) (handled <-chan struct{}) {
+	h := make(chan struct{})
 	go func() {
 		_, _ = p.Handlers()["complete"](context.Background(), e, []any{map[string]any{
 			"seq": seq, "tick": tick, "bufnr": 1, "lnum": 1, "col": len(input) + 1, "input": input,
 			"nextinput": "", "filetype": "lua", "mode": "i", "event": "TextChangedI",
 		}})
 		close(h)
+	}()
+	return h
+}
+
+// complete is start, and idle is closed once the engine is done with the
+// request, also by an engine that gathers inside the notification. No request
+// may be sent before idle is closed: cmptest.Wait is a sync.WaitGroup's Wait,
+// which panics when a gather is added while it returns. Use start for a request
+// that another one overtakes.
+func complete(p sdk.Plugin, e *editor, seq, tick int64, input string) (handled, idle <-chan struct{}) {
+	h, i := start(p, e, seq, tick, input), make(chan struct{})
+	go func() {
+		<-h
 		cmptest.Wait(p)
 		close(i)
 	}()
@@ -227,7 +239,7 @@ func TestEngineDropsOldRequest(t *testing.T) {
 		return answerWith("false", "fooold")
 	}
 	p := newPlugin(t, 5000)
-	complete(p, e, 1, 3, "fo")
+	start(p, e, 1, 3, "fo")
 	within(t, "request 1 polls", polled)
 	_, idle := complete(p, e, 2, 3, "foo")
 	eventually(t, "request 2 is shown", func() bool {
